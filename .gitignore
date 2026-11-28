@@ -1,0 +1,18 @@
+# Secrets & configuration
+.env
+etc/pretix.cfg
+
+# Persistent runtime data
+data/
+matcher_data/
+*.db
+*.db-wal
+*.db-shm
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/

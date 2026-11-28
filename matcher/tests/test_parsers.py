@@ -1,0 +1,147 @@
+"""Unit tests for Pakistani bank credit email parsing and fuzzy name matching."""
+
+from __future__ import annotations
+
+from app.parsers import (
+    names_are_similar,
+    normalize_name,
+    normalize_ref_id,
+    parse_bank_credit_email,
+)
+
+
+def test_parse_meezan_credit_email() -> None:
+    subject = "Meezan Bank - Credit Alert"
+    body = (
+        "Dear Customer, Your Meezan Bank Account ****1234 has been credited with "
+        "PKR 1,500.00 from MUHAMMAD AHMED RAZA via Raast on 28-Nov-2026. "
+        "TID: 987654321012."
+    )
+    parsed = parse_bank_credit_email(subject, body)
+    assert parsed is not None
+    assert parsed.bank_template == "meezan"
+    assert parsed.amount == 1500.00
+    assert parsed.ref_id == "987654321012"
+    assert parsed.sender_name == "MUHAMMAD AHMED RAZA"
+
+
+def test_parse_bank_alfalah_credit_email() -> None:
+    subject = "Bank Alfalah Transaction Alert"
+    body = (
+        "Dear Customer, PKR 2,500.00 has been credited to your Account **5678. "
+        "Sender Name: FATIMA ZAHRA | Sender Bank: HBL | RRN: 633211998877 | Date: 28-11-2026."
+    )
+    parsed = parse_bank_credit_email(subject, body)
+    assert parsed is not None
+    assert parsed.bank_template == "alfalah"
+    assert parsed.amount == 2500.00
+    assert parsed.ref_id == "633211998877"
+    assert parsed.sender_name == "FATIMA ZAHRA"
+
+
+def test_parse_hbl_credit_email() -> None:
+    subject = "HBL Account Credit Notification"
+    body = (
+        "Your HBL account ending 9012 is credited with Rs. 1500 on 28/11/2026 14:30. "
+        "From: ALI HASSAN. Trx ID: HBL99283746. Available balance is Rs. 45,000.00."
+    )
+    parsed = parse_bank_credit_email(subject, body)
+    assert parsed is not None
+    assert parsed.bank_template == "hbl"
+    assert parsed.amount == 1500.00
+    assert parsed.ref_id == "HBL99283746"
+    assert parsed.sender_name == "ALI HASSAN"
+
+
+def test_parse_sadapay_credit_email() -> None:
+    subject = "Money received! - SadaPay"
+    body = (
+        "You just received Rs 1,500 from ZAINAB BATOOL (NayaPay) via Raast. "
+        "Reference: SP-44556677."
+    )
+    parsed = parse_bank_credit_email(subject, body)
+    assert parsed is not None
+    assert parsed.bank_template == "sadapay"
+    assert parsed.amount == 1500.00
+    assert parsed.ref_id == "SP-44556677"
+    assert parsed.sender_name == "ZAINAB BATOOL"
+
+
+def test_parse_html_table_bank_email_and_missing_ref() -> None:
+    subject = "Raast Credit Alert"
+    html = """
+    <html>
+      <body>
+        <script>var ignore = "PKR 99999";</script>
+        <p>Funds received in your account.</p>
+        <table>
+          <tr><td>Amount</td><td>PKR 3,250.50</td></tr>
+          <tr><td>Sender Name</td><td>Mr. Usman Tariq</td></tr>
+          <tr><td>Reference Number</td><td>N/A</td></tr>
+        </table>
+      </body>
+    </html>
+    """
+    parsed = parse_bank_credit_email(subject, html)
+    assert parsed is not None
+    assert parsed.amount == 3250.50
+    assert parsed.sender_name == "USMAN TARIQ"
+    assert parsed.ref_id is None
+    assert "ignore" not in parsed.raw_snippet
+
+
+def test_reject_outgoing_debit_and_promotional_emails() -> None:
+    debit_1 = parse_bank_credit_email(
+        "Meezan Debit Alert",
+        "Your account ****1234 has been debited by PKR 1,500.00 on 28-Nov-2026.",
+    )
+    debit_2 = parse_bank_credit_email(
+        "SadaPay Transfer",
+        "You sent Rs. 1,500 to Ali Khan via Raast.",
+    )
+    debit_3 = parse_bank_credit_email(
+        "Payment Confirmation",
+        "PKR 2,000 paid to ABC Store. Ref: 123456.",
+    )
+    promo = parse_bank_credit_email(
+        "Weekend Cashback Offer",
+        "Spend PKR 10,000 with your card and enjoy discounts!",
+    )
+    assert debit_1 is None
+    assert debit_2 is None
+    assert debit_3 is None
+    assert promo is None
+
+
+def test_accept_mixed_wording_when_clearly_credited() -> None:
+    parsed = parse_bank_credit_email(
+        "Credit Alert",
+        "PKR 1,500.00 debited from sender account and credited to your account "
+        "from HAMZA SHAIKH. TID: 55667788.",
+    )
+    assert parsed is not None
+    assert parsed.amount == 1500.00
+    assert parsed.ref_id == "55667788"
+    assert parsed.sender_name == "HAMZA SHAIKH"
+
+
+def test_raw_snippet_truncated_to_400_chars() -> None:
+    long_filler = "DETAILS " * 100
+    parsed = parse_bank_credit_email(
+        "Credit Alert",
+        f"Your account has been credited with PKR 1,500.00 from BILAL AHMED. {long_filler}",
+    )
+    assert parsed is not None
+    assert len(parsed.raw_snippet) <= 400
+
+
+def test_normalize_and_fuzzy_name_matching() -> None:
+    assert normalize_name("  Mr. Muhammad   Ali-Khan ") == "MUHAMMAD ALI KHAN"
+    assert normalize_ref_id("tid: sp-12345 ") == "SP-12345"
+    assert normalize_ref_id("N/A") is None
+
+    assert names_are_similar("BILAL KHAN", "MUHAMMAD BILAL KHAN") is True
+    assert names_are_similar("MUHAMMAD AHMED", "MUHAMMAD AHMAD") is True
+    assert names_are_similar("MUHAMMAD ABDUR REHM", "MUHAMMAD ABDUR REHMAN") is True
+    assert names_are_similar("ALI", "KHALID") is False
+    assert names_are_similar("FATIMA ZAHRA", "ZAINAB BATOOL") is False
