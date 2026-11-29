@@ -77,7 +77,7 @@ class MatchingEngine:
         return round(email.amount, 2) >= round(order.expected_amount, 2)
 
     def _pass2_matches(self, order: OrderRecord, email: BankEmailRecord) -> bool:
-        if round(email.amount, 2) != round(order.expected_amount, 2):
+        if round(email.amount, 2) < round(order.expected_amount, 2):
             return False
         if not self._within_window(order.created_at, email.received_at):
             return False

@@ -68,7 +68,7 @@ _REF_STOPWORDS = frozenset(
 )
 
 CREDIT_INDICATOR_RE = re.compile(
-    r"\b(?:"
+    r"(?:\b(?:"
     r"credited|"
     r"funds\s+received|"
     r"money\s+received|"
@@ -78,11 +78,23 @@ CREDIT_INDICATOR_RE = re.compile(
     r"raast\s+received|"
     r"ibft\s+received|"
     r"transaction\s+received|"
+    r"received\s+in\s+your\s+(?:account|wallet)|"
     r"you\s+(?:have\s+|just\s+)?received|"
     r"received\s+(?:pkr|rs\.?|from)|"
     r"credit\s+alert|"
     r"inward\s+(?:remittance|transfer|raast)|"
     r"deposited"
+    r")\b|(?:PKR|Rs\.?)[ \t]*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?[ \t]+(?:has[ \t]+been[ \t]+|was[ \t]+)?received\b)",
+    re.IGNORECASE,
+)
+
+STRONG_CREDIT_RE = re.compile(
+    r"\b(?:"
+    r"credited|"
+    r"funds\s+received|"
+    r"received\s+in\s+your\s+(?:account|wallet)|"
+    r"you\s+(?:have\s+|just\s+)?received|"
+    r"credit\s+alert"
     r")\b",
     re.IGNORECASE,
 )
@@ -127,36 +139,37 @@ _COMMON_AMOUNT_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 _COMMON_REF_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"\b(?:TID|Trx\.?\s*ID|Txn\.?\s*ID|Transaction\s*(?:ID|Ref(?:erence)?(?:\s*(?:No\.?|Number|Num|ID|Code|#))?)|"
-        r"Raast\s*(?:ID|Ref)|RRN|STAN|Ref(?:erence)?(?:\s*(?:No\.?|Number|Num|ID|Code|#))?)"
-        r"\s*[:#\-]?\s*(?P<ref>[A-Za-z0-9][A-Za-z0-9\-/_]{3,39})\b",
+        r"\b(?:TID|Trx\.?[ \t]*ID|Txn\.?[ \t]*ID|"
+        r"Transaction[ \t]*(?:ID|(?:Reference|Ref)(?:[ \t]*(?:No\.?|Number|Num|ID|Code|#))?)|"
+        r"Raast[ \t]*(?:ID|Ref)|RRN|STAN|(?:Reference|Ref)(?:[ \t]*(?:No\.?|Number|Num|ID|Code|#))?)\b"
+        r"(?:[ \t]*[:#\-][ \t]*|[ \t]+)(?P<ref>[A-Za-z0-9][A-Za-z0-9\-/_]{3,39})\b",
         re.IGNORECASE,
     ),
 )
 
 _COMMON_SENDER_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        rf"\b(?:Sender\s+Name|Remitter\s+Name|Received\s+From|"
-        rf"From\s+Account\s+Title|Sender\s+Account\s+Title)\s*[:\-]?\s*"
-        rf"(?:M/s\s+|Mr\.?\s+|Mrs\.?\s+|Ms\.?\s+)?(?P<sender>[A-Za-z][A-Za-z .,'\-]{{1,70}}?)"
+        rf"\b(?:Sender[ \t]+Name|Remitter[ \t]+Name|Received[ \t]+From|"
+        rf"From[ \t]+Account[ \t]+Title|Sender[ \t]+Account[ \t]+Title)[ \t]*[:\-]?[ \t]*"
+        rf"(?:M/s[ \t]+|Mr\.?[ \t]+|Mrs\.?[ \t]+|Ms\.?[ \t]+)?(?P<sender>[A-Za-z][A-Za-z .,'\-]{{1,70}}?)"
         rf"{_SENDER_STOP_BOUNDARY}",
         re.IGNORECASE,
     ),
     re.compile(
-        rf"\b(?:Sender|Remitter|From|By)\s*[:\-]\s*(?:M/s\s+|Mr\.?\s+|Mrs\.?\s+|Ms\.?\s+)?"
+        rf"\b(?:Sender|Remitter|From|By)[ \t]*[:\-][ \t]*(?:M/s[ \t]+|Mr\.?[ \t]+|Mrs\.?[ \t]+|Ms\.?[ \t]+)?"
         rf"(?P<sender>[A-Za-z][A-Za-z .,'\-]{{1,70}}?)"
         rf"{_SENDER_STOP_BOUNDARY}",
         re.IGNORECASE,
     ),
     re.compile(
-        rf"(?:credited|received)[^.\n]{{0,80}}?\bfrom\s+"
-        rf"(?:M/s\s+|Mr\.?\s+|Mrs\.?\s+|Ms\.?\s+)?(?P<sender>[A-Za-z][A-Za-z .,'\-]{{1,70}}?)"
+        rf"(?:credited|received)[^.\n]{{0,80}}?\bfrom[ \t]+"
+        rf"(?:M/s[ \t]+|Mr\.?[ \t]+|Mrs\.?[ \t]+|Ms\.?[ \t]+)?(?P<sender>[A-Za-z][A-Za-z .,'\-]{{1,70}}?)"
         rf"{_SENDER_STOP_BOUNDARY}",
         re.IGNORECASE,
     ),
     re.compile(
-        rf"(?<!debited\s)(?<!withdrawn\s)(?<!deducted\s)\bfrom\s+"
-        rf"(?:M/s\s+|Mr\.?\s+|Mrs\.?\s+|Ms\.?\s+)?"
+        rf"(?<!debited )(?<!withdrawn )(?<!deducted )\bfrom[ \t]+"
+        rf"(?:M/s[ \t]+|Mr\.?[ \t]+|Mrs\.?[ \t]+|Ms\.?[ \t]+)?"
         rf"(?P<sender>[A-Za-z][A-Za-z .,'\-]{{1,70}}?)"
         rf"{_SENDER_STOP_BOUNDARY}",
         re.IGNORECASE,
@@ -179,8 +192,8 @@ BANK_TEMPLATES: dict[str, BankTemplateConfig] = {
         ),
         "ref_patterns": (
             re.compile(
-                r"\b(?:TID|STAN|RRN|Ref(?:erence)?(?:\s*No\.?)?)\s*[:#\-]?\s*"
-                r"(?P<ref>[A-Za-z0-9][A-Za-z0-9\-/_]{3,39})\b",
+                r"\b(?:TID|STAN|RRN|(?:Reference|Ref)(?:[ \t]*No\.?)?)\b"
+                r"(?:[ \t]*[:#\-][ \t]*|[ \t]+)(?P<ref>[A-Za-z0-9][A-Za-z0-9\-/_]{3,39})\b",
                 re.IGNORECASE,
             ),
             *_COMMON_REF_PATTERNS,
@@ -208,8 +221,8 @@ BANK_TEMPLATES: dict[str, BankTemplateConfig] = {
         ),
         "ref_patterns": (
             re.compile(
-                r"\b(?:RRN|Trx\.?\s*ID|STAN|Ref(?:erence)?(?:\s*No\.?)?)\s*[:#\-]?\s*"
-                r"(?P<ref>[A-Za-z0-9][A-Za-z0-9\-/_]{3,39})\b",
+                r"\b(?:RRN|Trx\.?[ \t]*ID|STAN|(?:Reference|Ref)(?:[ \t]*No\.?)?)\b"
+                r"(?:[ \t]*[:#\-][ \t]*|[ \t]+)(?P<ref>[A-Za-z0-9][A-Za-z0-9\-/_]{3,39})\b",
                 re.IGNORECASE,
             ),
             *_COMMON_REF_PATTERNS,
@@ -236,8 +249,8 @@ BANK_TEMPLATES: dict[str, BankTemplateConfig] = {
         ),
         "ref_patterns": (
             re.compile(
-                r"\b(?:Trx\.?\s*ID|STAN|RRN|Ref(?:erence)?(?:\s*No\.?)?)\s*[:#\-]?\s*"
-                r"(?P<ref>[A-Za-z0-9][A-Za-z0-9\-/_]{3,39})\b",
+                r"\b(?:Trx\.?[ \t]*ID|STAN|RRN|(?:Reference|Ref)(?:[ \t]*No\.?)?)\b"
+                r"(?:[ \t]*[:#\-][ \t]*|[ \t]+)(?P<ref>[A-Za-z0-9][A-Za-z0-9\-/_]{3,39})\b",
                 re.IGNORECASE,
             ),
             *_COMMON_REF_PATTERNS,
@@ -257,8 +270,8 @@ BANK_TEMPLATES: dict[str, BankTemplateConfig] = {
         ),
         "ref_patterns": (
             re.compile(
-                r"\b(?:Reference|Ref|TID|Raast\s*ID)\s*[:#\-]?\s*"
-                r"(?P<ref>[A-Za-z0-9][A-Za-z0-9\-/_]{3,39})\b",
+                r"\b(?:Reference|Ref|TID|Raast[ \t]*ID)\b"
+                r"(?:[ \t]*[:#\-][ \t]*|[ \t]+)(?P<ref>[A-Za-z0-9][A-Za-z0-9\-/_]{3,39})\b",
                 re.IGNORECASE,
             ),
             *_COMMON_REF_PATTERNS,
@@ -266,6 +279,35 @@ BANK_TEMPLATES: dict[str, BankTemplateConfig] = {
         "sender_patterns": (
             re.compile(
                 rf"received\s+{_CURRENCY_AMOUNT_CORE}\s+from\s+"
+                rf"(?P<sender>[A-Za-z][A-Za-z .,'\-]{{1,70}}?)"
+                rf"{_SENDER_STOP_BOUNDARY}",
+                re.IGNORECASE,
+            ),
+            *_COMMON_SENDER_PATTERNS,
+        ),
+    },
+    "abl": {
+        "hint_patterns": (
+            re.compile(r"\b(?:allied\s+bank(?:\s+limited)?|allied\s+phone\s+banking|abl)\b", re.IGNORECASE),
+        ),
+        "amount_patterns": (
+            re.compile(
+                rf"{_CURRENCY_AMOUNT_CORE}[ \t]+(?:has[ \t]+been[ \t]+)?received[ \t]+in[ \t]+your[ \t]+account",
+                re.IGNORECASE,
+            ),
+            *_COMMON_AMOUNT_PATTERNS,
+        ),
+        "ref_patterns": (
+            re.compile(
+                r"\bTransaction[ \t]+Reference\b(?:[ \t]*[:#\-][ \t]*|[ \t]+)"
+                r"(?P<ref>[A-Za-z0-9][A-Za-z0-9\-/_]{3,39})\b",
+                re.IGNORECASE,
+            ),
+            *_COMMON_REF_PATTERNS,
+        ),
+        "sender_patterns": (
+            re.compile(
+                rf"\bSender[ \t]+Name[ \t]*[:\-][ \t]*(?:M/s[ \t]+|Mr\.?[ \t]+|Mrs\.?[ \t]+|Ms\.?[ \t]+)?"
                 rf"(?P<sender>[A-Za-z][A-Za-z .,'\-]{{1,70}}?)"
                 rf"{_SENDER_STOP_BOUNDARY}",
                 re.IGNORECASE,
@@ -442,7 +484,7 @@ def parse_bank_credit_email(subject: str, body: str) -> ParsedCredit | None:
 
     has_credit = bool(CREDIT_INDICATOR_RE.search(combined))
     has_debit = bool(DEBIT_INDICATOR_RE.search(combined))
-    if has_debit and not has_credit:
+    if has_debit and not STRONG_CREDIT_RE.search(combined):
         return None
     if not has_credit:
         return None

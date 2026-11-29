@@ -151,10 +151,10 @@ docker compose logs -f caddy pretix matcher
 1. Visit `https://<YOUR_DOMAIN>/control/` and log in with Pretix's initial credentials (`admin@localhost` / `admin`), then **immediately change the password** (or create a personal superuser and delete the default).
 2. Create your **Organizer** (`PRETIX_ORGANIZER_SLUG`) and **Event** (`PRETIX_EVENT_SLUG`), setting Currency to `PKR` and Timezone to `Asia/Karachi`.
 3. Under **Organizer -> Team -> API Tokens** (or User/Team token with order read & mark_paid/cancel permissions), generate an API token and set `PRETIX_API_TOKEN` in `.env`.
-4. Under **Event -> Products -> Questions**, create two text questions required at checkout:
+4. Under **Event -> Products -> Questions**, create two required text questions (set under **Advanced -> Internal identifier**, and configure to ask once / on the first item so multi-ticket buyers aren't prompted repeatedly):
    - Identifier: `PAYMENT_TID` (e.g. "Bank Transaction / Reference ID (TID / RRN)")
    - Identifier: `SENDER_NAME` (e.g. "Account Holder / Sender Name on Bank Transfer")
-5. Enable **Bank Transfer** (manual payment) plugin in Pretix so orders start in pending (`n`) state with your bank/Raast account instructions displayed to students.
+5. Enable **Bank Transfer** (manual payment) plugin in Pretix so orders start in pending (`n`) state with your bank/Raast account instructions displayed to students, and disable automatic unpaid order expiry (or set a long payment deadline) so late transfers aren't auto-expired.
 6. Under **Organizer -> Webhooks** (or Event Webhooks), create a webhook:
    - Target URL: `http://matcher:8000/internal/webhook/pretix?secret=<PRETIX_WEBHOOK_SECRET>`
    - Events: `pretix.event.order.placed`, `pretix.event.order.paid`, `pretix.event.order.canceled`
@@ -173,7 +173,7 @@ Matching runs bidirectionally whenever a new Pretix order webhook arrives OR a n
 1. **Pass 1 (Exact Reference ID):**
    Matches an unclaimed bank email whose `ref_id` equals the student's `submitted_ref_id` (non-empty, case-insensitive) and `amount >= expected_amount`.
 2. **Pass 2 (Cross-Bank Raast/IBFT Fuzzy Fallback):**
-   If Pass 1 finds no match, searches unclaimed emails within `±30 minutes` (`MATCH_TIME_WINDOW_MINUTES`) where `amount == expected_amount` and `names_are_similar(email.sender_name, order.submitted_sender_name)` (cleaned uppercase substring or `SequenceMatcher >= 0.80`).
+   If Pass 1 finds no match, searches unclaimed emails within `±30 minutes` (`MATCH_TIME_WINDOW_MINUTES`) where `amount >= expected_amount` and `names_are_similar(email.sender_name, order.submitted_sender_name)` (cleaned uppercase substring or `SequenceMatcher >= 0.80`).
 3. **Ambiguity Guard:**
    Auto-approval triggers **only** when **exactly 1** email and **exactly 1** pending order match. Any `0` or `2+` ambiguity stays `PENDING` for manual review in `#pending-orders`.
 

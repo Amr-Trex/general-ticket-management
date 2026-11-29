@@ -47,9 +47,13 @@ def _format_pkr(amount: float) -> str:
     return f"PKR {amount:,.2f}"
 
 
-def _safe_text(value: str | None, fallback: str = "N/A") -> str:
-    cleaned = (value or "").strip()
-    return cleaned if cleaned else fallback
+def _safe_text(value: str | None, fallback: str = "N/A", max_len: int = 200) -> str:
+    cleaned = (value or "").strip().replace("`", "'")
+    if not cleaned:
+        return fallback
+    if len(cleaned) > max_len:
+        return cleaned[: max_len - 3].rstrip() + "..."
+    return cleaned
 
 
 def build_pending_order_embed(order: OrderRecord) -> discord.Embed:
@@ -200,9 +204,10 @@ def build_bank_email_embed(email: BankEmailRecord) -> discord.Embed:
         inline=True,
     )
     if email.raw_snippet:
+        safe_snippet = email.raw_snippet[:350].replace("```", "'''")
         embed.add_field(
             name="Snippet",
-            value=f"```{email.raw_snippet[:350]}```",
+            value=f"```{safe_snippet}```",
             inline=False,
         )
     embed.set_footer(text=f"Email ID: #{email.id}")
@@ -505,6 +510,18 @@ class TicketBot(commands.Bot):
         email: BankEmailRecord,
         match_reason: str,
     ) -> None:
+        if order.order_code in self.pending_cancel_targets:
+            resolved_embed = build_resolved_order_embed(
+                order,
+                approved=True,
+                actor_label=match_reason,
+            )
+            await self.update_pending_order_message(
+                order.order_code,
+                embed=resolved_embed,
+                disabled=True,
+            )
+
         channel = await self._resolve_channel(self.settings.verified_channel_id)
         if channel is None:
             return

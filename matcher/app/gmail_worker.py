@@ -114,7 +114,10 @@ def _sender_is_allowed(sender_addr: str, allowed_senders: set[str]) -> bool:
 
 
 def _synthesize_message_id(sender_addr: str, raw_date: str, subject: str) -> str:
-    digest = hashlib.sha256(f"{sender_addr}|{raw_date}|{subject}".encode("utf-8")).hexdigest()
+    normalized_date = re.sub(r"\s+", " ", raw_date).strip()
+    digest = hashlib.sha256(
+        f"{sender_addr}|{normalized_date}|{subject}".encode("utf-8")
+    ).hexdigest()
     return f"<synthetic-{digest[:32]}@matcher.local>"
 
 
@@ -123,17 +126,22 @@ def _extract_credit_from_bodies(
     plain_body: str,
     html_body: str,
 ) -> ParsedCredit | None:
-    if plain_body:
-        parsed = parse_bank_credit_email(subject, plain_body)
-        if parsed is not None:
-            return parsed
-    if html_body:
-        parsed = parse_bank_credit_email(subject, html_body)
-        if parsed is not None:
-            return parsed
+    candidates: list[ParsedCredit] = []
+    for body in (plain_body, html_body):
+        if body:
+            parsed = parse_bank_credit_email(subject, body)
+            if parsed is not None:
+                candidates.append(parsed)
     if plain_body and html_body:
-        return parse_bank_credit_email(subject, f"{plain_body}\n{html_body}")
-    return None
+        parsed_combined = parse_bank_credit_email(subject, f"{plain_body}\n{html_body}")
+        if parsed_combined is not None:
+            candidates.append(parsed_combined)
+    if not candidates:
+        return None
+    return max(
+        candidates,
+        key=lambda c: (int(c.ref_id is not None), int(bool(c.sender_name))),
+    )
 
 
 class GmailWorker:
@@ -187,45 +195,50 @@ class GmailWorker:
             if not uids:
                 return []
 
-            uid_batch = b",".join(uids)
-            typ, header_rows = client.uid(
-                "FETCH",
-                uid_batch,
-                "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID FROM SUBJECT DATE)])",
-            )
-            if typ != "OK" or not header_rows:
-                return []
-
             candidate_uids: list[bytes] = []
-            for item in header_rows:
-                if not isinstance(item, tuple) or len(item) < 2:
-                    continue
-                meta_bytes, raw_headers = item[0], item[1]
-                uid_match = _UID_RE.search(meta_bytes)
-                if not uid_match:
-                    continue
-                uid = uid_match.group(1)
-
-                hdr_msg = email.message_from_bytes(raw_headers)
-                _, sender_addr = parseaddr(hdr_msg.get("From", ""))
-                sender_addr = sender_addr.strip().lower()
-                if not _sender_is_allowed(sender_addr, allowed_senders):
+            for start in range(0, len(uids), 100):
+                uid_batch = b",".join(uids[start : start + 100])
+                typ, header_rows = client.uid(
+                    "FETCH",
+                    uid_batch,
+                    "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID FROM SUBJECT DATE)])",
+                )
+                if typ != "OK" or not header_rows:
                     continue
 
-                raw_date = hdr_msg.get("Date", "")
-                msg_dt = _parse_email_date(raw_date)
-                if msg_dt < cutoff_utc:
-                    continue
+                for idx, item in enumerate(header_rows):
+                    if not isinstance(item, tuple) or len(item) < 2:
+                        continue
+                    meta_bytes, raw_headers = item[0], item[1]
+                    uid_match = _UID_RE.search(meta_bytes)
+                    if not uid_match and idx + 1 < len(header_rows):
+                        next_item = header_rows[idx + 1]
+                        if isinstance(next_item, bytes):
+                            uid_match = _UID_RE.search(next_item)
+                    if not uid_match:
+                        continue
+                    uid = uid_match.group(1)
 
-                subject = _decode_mime_header(hdr_msg.get("Subject"))
-                msg_id = (hdr_msg.get("Message-ID") or "").strip()
-                if not msg_id:
-                    msg_id = _synthesize_message_id(sender_addr, raw_date, subject)
+                    hdr_msg = email.message_from_bytes(raw_headers)
+                    _, sender_addr = parseaddr(hdr_msg.get("From", ""))
+                    sender_addr = sender_addr.strip().lower()
+                    if not _sender_is_allowed(sender_addr, allowed_senders):
+                        continue
 
-                if msg_id in skip_message_ids:
-                    continue
+                    raw_date = hdr_msg.get("Date", "")
+                    msg_dt = _parse_email_date(raw_date)
+                    if msg_dt < cutoff_utc:
+                        continue
 
-                candidate_uids.append(uid)
+                    subject = _decode_mime_header(hdr_msg.get("Subject"))
+                    msg_id = (hdr_msg.get("Message-ID") or "").strip()
+                    if not msg_id:
+                        msg_id = _synthesize_message_id(sender_addr, raw_date, subject)
+
+                    if msg_id in skip_message_ids:
+                        continue
+
+                    candidate_uids.append(uid)
 
             fetched: list[FetchedEmail] = []
             for uid in candidate_uids:

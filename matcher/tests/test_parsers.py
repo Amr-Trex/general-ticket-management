@@ -67,6 +67,44 @@ def test_parse_sadapay_credit_email() -> None:
     assert parsed.sender_name == "ZAINAB BATOOL"
 
 
+def test_parse_abl_credit_email() -> None:
+    subject = "Transaction Alert - Allied Bank Limited"
+    body = (
+        "Dear ABC,\n\n"
+        "PKR 500.00 has been received in your Account No: ***00XX on Wednesday, "
+        "25-Nov-2026 at 06:29 PM.\n\n"
+        "Transaction details are as follow:\n\n"
+        "Transaction Description :\tRAAST Transfer\n"
+        "Sender Name :\tAhmed Ali\n"
+        "Sender Account :\t***XXXX\n"
+        "Transaction Reference :\t777777\n\n"
+        "If you need any assistance, please contact our 24/7 Allied Phone Banking on "
+        "042-111225225 or send Hi to 0300 1225 225 for free WhatsApp Banking.\n\n"
+        "Yours sincerely,\n"
+        "Allied Bank Limited"
+    )
+    parsed = parse_bank_credit_email(subject, body)
+    assert parsed is not None
+    assert parsed.bank_template == "abl"
+    assert parsed.amount == 500.00
+    assert parsed.ref_id == "777777"
+    assert parsed.sender_name == "AHMED ALI"
+
+
+def test_reject_abl_debit_email() -> None:
+    parsed = parse_bank_credit_email(
+        "Transaction Alert - Allied Bank Limited",
+        (
+            "Dear ABC,\n\n"
+            "PKR 500.00 has been debited from your Account No: ***00XX on Wednesday, "
+            "25-Nov-2026 at 06:29 PM.\n\n"
+            "Yours sincerely,\n"
+            "Allied Bank Limited"
+        ),
+    )
+    assert parsed is None
+
+
 def test_parse_html_table_bank_email_and_missing_ref() -> None:
     subject = "Raast Credit Alert"
     html = """
@@ -145,3 +183,25 @@ def test_normalize_and_fuzzy_name_matching() -> None:
     assert names_are_similar("MUHAMMAD ABDUR REHM", "MUHAMMAD ABDUR REHMAN") is True
     assert names_are_similar("ALI", "KHALID") is False
     assert names_are_similar("FATIMA ZAHRA", "ZAINAB BATOOL") is False
+
+
+def test_blank_fields_do_not_bleed_across_newlines_and_reject_debit_ack() -> None:
+    parsed_blank = parse_bank_credit_email(
+        "Transaction Alert - Allied Bank Limited",
+        (
+            "PKR 500.00 has been received in your Account No: ***00XX.\n"
+            "Sender Name :\n"
+            "Transaction Reference :\n"
+            "Please contact our helpline."
+        ),
+    )
+    assert parsed_blank is not None
+    assert parsed_blank.amount == 500.00
+    assert parsed_blank.sender_name == ""
+    assert parsed_blank.ref_id is None
+
+    debit_ack = parse_bank_credit_email(
+        "Transfer Request",
+        "Your transfer to Ahmed Ali of PKR 500.00 has been received for processing.",
+    )
+    assert debit_ack is None

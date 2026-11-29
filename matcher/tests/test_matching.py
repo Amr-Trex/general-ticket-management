@@ -23,6 +23,7 @@ from app.discord_bot import (
     build_resolved_order_embed,
     is_authorized,
 )
+from app.gmail_worker import _extract_credit_from_bodies
 from app.main import create_app
 from app.matching import MatchingEngine
 from app.pretix_client import PretixAPIError, PretixClient, PretixOrderDetails
@@ -269,6 +270,63 @@ def test_pass2_fuzzy_fallback_and_time_window(tmp_path: Path) -> None:
         assert pretix.paid_orders == ["ORD04"]
         assert db.get_bank_email(old_email.id).is_claimed == 0  # type: ignore[union-attr]
         assert db.get_bank_email(fresh_email.id).is_claimed == 1  # type: ignore[union-attr]
+        db.close()
+
+    asyncio.run(_run())
+
+
+def test_pass2_allows_overpayment_and_rejects_underpayment(tmp_path: Path) -> None:
+    async def _run() -> None:
+        db = Database(str(tmp_path / "matcher.db"))
+        pretix = FakePretixClient()
+        notifier = FakeNotifier()
+        engine = MatchingEngine(_make_settings(db.db_path), db, pretix, notifier)  # type: ignore[arg-type]
+
+        now = datetime.now(timezone.utc)
+        under_email = db.insert_bank_email(
+            message_id="<msg-p2-under@bank.pk>",
+            sender_address="alerts@abl.com",
+            subject="ABL Credit",
+            ref_id=None,
+            amount=1450.0,
+            sender_name="ZAINAB BATOOL",
+            raw_snippet="PKR 1450.00 received",
+            received_at=_iso(now + timedelta(minutes=2)),
+        )
+        assert under_email is not None
+
+        db.insert_order_if_new(
+            order_code="ORD_P2",
+            student_name="Zainab Batool",
+            student_email="zainab@uni.edu.pk",
+            submitted_ref_id="",
+            submitted_sender_name="ZAINAB BATOOL",
+            expected_amount=1500.0,
+            created_at=_iso(now),
+        )
+
+        outcome_under = await engine.process_new_order("ORD_P2")
+        assert outcome_under.matched is False
+        assert pretix.paid_orders == []
+
+        over_email = db.insert_bank_email(
+            message_id="<msg-p2-over@bank.pk>",
+            sender_address="alerts@abl.com",
+            subject="ABL Credit",
+            ref_id=None,
+            amount=1550.0,
+            sender_name="ZAINAB BATOOL",
+            raw_snippet="PKR 1550.00 received",
+            received_at=_iso(now + timedelta(minutes=4)),
+        )
+        assert over_email is not None
+
+        outcome_over = await engine.process_new_bank_email(over_email.id)
+        assert outcome_over.matched is True
+        assert outcome_over.match_reason == "AUTO_FUZZY"
+        assert pretix.paid_orders == ["ORD_P2"]
+        assert db.get_bank_email(under_email.id).is_claimed == 0  # type: ignore[union-attr]
+        assert db.get_bank_email(over_email.id).is_claimed == 1  # type: ignore[union-attr]
         db.close()
 
     asyncio.run(_run())
@@ -645,7 +703,42 @@ def test_discord_admin_authorization_and_ui_builders(tmp_path: Path) -> None:
         confirm_view = ConfirmCancelView("UI001")
         assert len(pending_view.children) == 2
         assert len(confirm_view.children) == 1
+
+        # Verify long/backtick-containing student inputs stay safely under Discord field limits
+        long_order = OrderRecord(
+            order_code="UI002",
+            student_name="A" * 500 + "`@everyone`",
+            student_email="long@uni.edu.pk",
+            submitted_ref_id="TID" + "9" * 500,
+            submitted_sender_name="SENDER " * 100,
+            expected_amount=1500.0,
+            status="PENDING",
+            matched_email_id=None,
+            resolved_by=None,
+            created_at="2026-11-28T12:00:00+00:00",
+            resolved_at=None,
+        )
+        long_embed = build_pending_order_embed(long_order)
+        assert all(len(field.value or "") <= 1024 for field in long_embed.fields)
         db.close()
 
     asyncio.run(_check_ui())
+
+
+def test_multipart_email_prefers_richer_html_parse() -> None:
+    parsed = _extract_credit_from_bodies(
+        "Transaction Alert - Allied Bank Limited",
+        "PKR 500.00 has been received in your Account No: ***00XX.",
+        (
+            "<table>"
+            "<tr><td>Amount</td><td>PKR 500.00</td></tr>"
+            "<tr><td>Sender Name :</td><td>Ahmed Ali</td></tr>"
+            "<tr><td>Transaction Reference :</td><td>777777</td></tr>"
+            "</table>"
+        ),
+    )
+    assert parsed is not None
+    assert parsed.amount == 500.00
+    assert parsed.sender_name == "AHMED ALI"
+    assert parsed.ref_id == "777777"
 

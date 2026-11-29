@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from app.config import Settings, get_settings
 from app.database import Database, utc_now_iso
-from app.discord_bot import TicketBot
+from app.discord_bot import TicketBot, build_resolved_order_embed
 from app.gmail_worker import GmailWorker
 from app.matching import MatchingEngine
 from app.pretix_client import PretixAPIError, PretixClient
@@ -147,8 +147,53 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 logger.error("Failed to fetch Pretix order %s: %s", payload.code, exc)
                 raise HTTPException(status_code=502, detail="Pretix API error") from exc
 
-            if details.expected_amount <= 0:
-                db.insert_order_if_new(
+            async with db.lock:
+                if details.expected_amount <= 0:
+                    db.insert_order_if_new(
+                        order_code=details.order_code,
+                        student_name=details.student_name,
+                        student_email=details.student_email,
+                        submitted_ref_id=details.submitted_ref_id,
+                        submitted_sender_name=details.submitted_sender_name,
+                        expected_amount=details.expected_amount,
+                        created_at=details.created_at,
+                        status="AUTO_PAID",
+                        resolved_by="PRETIX_FREE",
+                        resolved_at=utc_now_iso(),
+                    )
+                    return {"status": "recorded_free", "order_code": details.order_code}
+
+                if details.status == "p":
+                    db.insert_order_if_new(
+                        order_code=details.order_code,
+                        student_name=details.student_name,
+                        student_email=details.student_email,
+                        submitted_ref_id=details.submitted_ref_id,
+                        submitted_sender_name=details.submitted_sender_name,
+                        expected_amount=details.expected_amount,
+                        created_at=details.created_at,
+                        status="MANUAL_PAID",
+                        resolved_by="PRETIX_CONTROL",
+                        resolved_at=utc_now_iso(),
+                    )
+                    return {"status": "recorded_paid", "order_code": details.order_code}
+
+                if details.status in {"c", "e"}:
+                    db.insert_order_if_new(
+                        order_code=details.order_code,
+                        student_name=details.student_name,
+                        student_email=details.student_email,
+                        submitted_ref_id=details.submitted_ref_id,
+                        submitted_sender_name=details.submitted_sender_name,
+                        expected_amount=details.expected_amount,
+                        created_at=details.created_at,
+                        status="CANCELED",
+                        resolved_by="PRETIX_CONTROL",
+                        resolved_at=utc_now_iso(),
+                    )
+                    return {"status": "recorded_canceled", "order_code": details.order_code}
+
+                order, created = db.insert_order_if_new(
                     order_code=details.order_code,
                     student_name=details.student_name,
                     student_email=details.student_email,
@@ -156,51 +201,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     submitted_sender_name=details.submitted_sender_name,
                     expected_amount=details.expected_amount,
                     created_at=details.created_at,
-                    status="AUTO_PAID",
-                    resolved_by="PRETIX_FREE",
-                    resolved_at=utc_now_iso(),
                 )
-                return {"status": "recorded_free", "order_code": details.order_code}
-
-            if details.status == "p":
-                db.insert_order_if_new(
-                    order_code=details.order_code,
-                    student_name=details.student_name,
-                    student_email=details.student_email,
-                    submitted_ref_id=details.submitted_ref_id,
-                    submitted_sender_name=details.submitted_sender_name,
-                    expected_amount=details.expected_amount,
-                    created_at=details.created_at,
-                    status="MANUAL_PAID",
-                    resolved_by="PRETIX_CONTROL",
-                    resolved_at=utc_now_iso(),
-                )
-                return {"status": "recorded_paid", "order_code": details.order_code}
-
-            if details.status in {"c", "e"}:
-                db.insert_order_if_new(
-                    order_code=details.order_code,
-                    student_name=details.student_name,
-                    student_email=details.student_email,
-                    submitted_ref_id=details.submitted_ref_id,
-                    submitted_sender_name=details.submitted_sender_name,
-                    expected_amount=details.expected_amount,
-                    created_at=details.created_at,
-                    status="CANCELED",
-                    resolved_by="PRETIX_CONTROL",
-                    resolved_at=utc_now_iso(),
-                )
-                return {"status": "recorded_canceled", "order_code": details.order_code}
-
-            order, created = db.insert_order_if_new(
-                order_code=details.order_code,
-                student_name=details.student_name,
-                student_email=details.student_email,
-                submitted_ref_id=details.submitted_ref_id,
-                submitted_sender_name=details.submitted_sender_name,
-                expected_amount=details.expected_amount,
-                created_at=details.created_at,
-            )
             if not created:
                 return {"status": "duplicate", "order_code": order.order_code}
 
@@ -219,6 +220,21 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     new_status="MANUAL_PAID",
                     resolved_by="PRETIX_CONTROL",
                 )
+                synced_order = db.get_order(payload.code) if updated else None
+            bot = getattr(request.app.state, "bot", None)
+            if synced_order is not None and bot is not None:
+                try:
+                    await bot.update_pending_order_message(
+                        synced_order.order_code,
+                        embed=build_resolved_order_embed(
+                            synced_order,
+                            approved=True,
+                            actor_label="PRETIX_CONTROL",
+                        ),
+                        disabled=True,
+                    )
+                except Exception:
+                    logger.exception("Failed updating Discord card for %s", payload.code)
             return {
                 "status": "synced" if updated else "unchanged",
                 "order_code": payload.code,
@@ -233,6 +249,21 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     new_status="CANCELED",
                     resolved_by="PRETIX_CONTROL",
                 )
+                synced_order = db.get_order(payload.code) if updated else None
+            bot = getattr(request.app.state, "bot", None)
+            if synced_order is not None and bot is not None:
+                try:
+                    await bot.update_pending_order_message(
+                        synced_order.order_code,
+                        embed=build_resolved_order_embed(
+                            synced_order,
+                            approved=False,
+                            actor_label="PRETIX_CONTROL",
+                        ),
+                        disabled=True,
+                    )
+                except Exception:
+                    logger.exception("Failed updating Discord card for %s", payload.code)
             return {
                 "status": "synced" if updated else "unchanged",
                 "order_code": payload.code,
