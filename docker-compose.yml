@@ -55,6 +55,8 @@ services:
     image: redis:7-alpine
     container_name: pretix_redis
     restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
     command:
       - redis-server
       - --requirepass
@@ -70,7 +72,7 @@ services:
     networks:
       - pretix_internal
     healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -q PONG"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -96,8 +98,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    security_opt:
-      - no-new-privileges:true
     deploy:
       resources:
         limits:
@@ -114,7 +114,10 @@ services:
     volumes:
       - ./matcher_data:/app/data
     networks:
-      - edge_net
+      edge_net:
+        aliases:
+          - matcher.internal
+      pretix_internal: {}
     depends_on:
       - pretix
     healthcheck:

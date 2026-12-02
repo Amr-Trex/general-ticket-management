@@ -40,8 +40,8 @@ class Settings(BaseSettings):
     DISCORD_PENDING_CHANNEL_ID: int = 0
     DISCORD_VERIFIED_CHANNEL_ID: int | None = None
     DISCORD_BANK_EMAILS_CHANNEL_ID: int | None = None
-    DISCORD_ADMIN_ROLE_ID: int | None = None
-    DISCORD_ADMIN_USER_IDS: str = ""
+    DISCORD_ADMIN_ROLE_ID: str | int | None = None
+    DISCORD_ADMIN_USER_IDS: str | int | None = ""
 
     # Storage & matching parameters
     DATABASE_PATH: str = "/app/data/matcher.db"
@@ -66,6 +66,14 @@ class Settings(BaseSettings):
     def _strip_trailing_slash(cls, value: str) -> str:
         return value.strip().rstrip("/")
 
+    @field_validator("DISCORD_BOT_TOKEN", mode="after")
+    @classmethod
+    def _clean_discord_token(cls, value: str) -> str:
+        cleaned = value.strip().strip('"').strip("'")
+        if cleaned.startswith("Bot "):
+            cleaned = cleaned[4:].strip()
+        return cleaned
+
     @property
     def verified_channel_id(self) -> int:
         return self.DISCORD_VERIFIED_CHANNEL_ID or self.DISCORD_PENDING_CHANNEL_ID
@@ -82,14 +90,26 @@ class Settings(BaseSettings):
             if item.strip()
         }
 
-    @property
-    def admin_user_ids_set(self) -> set[int]:
+    @staticmethod
+    def _parse_id_set(value: str | int | None) -> set[int]:
+        if value is None:
+            return set()
+        if isinstance(value, int):
+            return {value}
         ids: set[int] = set()
-        for raw in self.DISCORD_ADMIN_USER_IDS.split(","):
+        for raw in str(value).split(","):
             cleaned = raw.strip()
             if cleaned:
                 ids.add(int(cleaned))
         return ids
+
+    @property
+    def admin_role_ids_set(self) -> set[int]:
+        return self._parse_id_set(self.DISCORD_ADMIN_ROLE_ID)
+
+    @property
+    def admin_user_ids_set(self) -> set[int]:
+        return self._parse_id_set(self.DISCORD_ADMIN_USER_IDS)
 
     def validate_runtime(self) -> None:
         """Verify mandatory runtime credentials before starting live workers."""
@@ -108,7 +128,7 @@ class Settings(BaseSettings):
             missing.append("DISCORD_GUILD_ID")
         if self.DISCORD_PENDING_CHANNEL_ID <= 0:
             missing.append("DISCORD_PENDING_CHANNEL_ID")
-        if not self.DISCORD_ADMIN_ROLE_ID and not self.admin_user_ids_set:
+        if not self.admin_role_ids_set and not self.admin_user_ids_set:
             missing.append("DISCORD_ADMIN_ROLE_ID or DISCORD_ADMIN_USER_IDS")
 
         if missing:

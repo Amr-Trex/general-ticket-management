@@ -49,6 +49,19 @@ def _verify_webhook_secret(
     return hmac.compare_digest(candidate, expected_secret)
 
 
+def _log_background_task_result(task: asyncio.Task[object]) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.error(
+            "Background task %s crashed: %s",
+            task.get_name(),
+            exc,
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
+
+
 def create_app(custom_settings: Settings | None = None) -> FastAPI:
     """Create the FastAPI application with managed worker lifecycles."""
 
@@ -76,10 +89,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             bot.start(settings.DISCORD_BOT_TOKEN),
             name="discord-bot",
         )
+        bot_task.add_done_callback(_log_background_task_result)
         gmail_task = asyncio.create_task(
             gmail_worker.run_forever(),
             name="gmail-imap-worker",
         )
+        gmail_task.add_done_callback(_log_background_task_result)
 
         logger.info("Matcher service started cleanly")
         try:
@@ -88,13 +103,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             logger.info("Shutting down matcher service...")
             gmail_worker.stop()
             gmail_task.cancel()
-            with suppress(asyncio.CancelledError):
+            with suppress(asyncio.CancelledError, Exception):
                 await gmail_task
 
             with suppress(Exception):
                 await bot.close()
             bot_task.cancel()
-            with suppress(asyncio.CancelledError):
+            with suppress(asyncio.CancelledError, Exception):
                 await bot_task
 
             await pretix_client.close()
