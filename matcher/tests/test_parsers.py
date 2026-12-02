@@ -205,3 +205,53 @@ def test_blank_fields_do_not_bleed_across_newlines_and_reject_debit_ack() -> Non
         "Your transfer to Ahmed Ali of PKR 500.00 has been received for processing.",
     )
     assert debit_ack is None
+
+
+def test_parse_abl_html_with_nbsp_and_nested_blocks() -> None:
+    html = """
+    <html><body>
+      <p>Dear MUHAMMAD UMAIS,</p>
+      <p>PKR&nbsp;10.00&nbsp;has&nbsp;been&nbsp;received in your Account No: ***0016 on Monday , 30-Nov-2026 at 11:53 PM.</p>
+      <table>
+        <tr><td><p>Transaction&nbsp;Description&nbsp;:</p></td><td><p>RAAST Transfer</p></td></tr>
+        <tr><td><p>Sender&nbsp;Name&nbsp;:</p></td><td><p>Rai Sardar Ahmed</p></td></tr>
+        <tr><td><p>Sender&nbsp;Account&nbsp;:</p></td><td><p>***6114</p></td></tr>
+        <tr><td><p>Transaction&nbsp;Reference&nbsp;:</p></td><td><p>225187</p></td></tr>
+      </table>
+      <div>If you need any assistance, please contact Allied Bank Limited.</div>
+    </body></html>
+    """
+    parsed = parse_bank_credit_email("Credit Alert", html)
+    assert parsed is not None
+    assert parsed.bank_template == "abl"
+    assert parsed.amount == 10.00
+    assert parsed.sender_name == "RAI SARDAR AHMED"
+    assert parsed.ref_id == "225187"
+
+    stacked_divs = """
+    <div>Dear MUHAMMAD UMAIS,</div>
+    <div>PKR 500.00 has been received in your Account No: ***0016.</div>
+    <div>Sender Name :</div><div>Muhammad Umais</div>
+    <div>Transaction Reference :</div><div>797759</div>
+    <div>Yours sincerely, Allied Bank Limited</div>
+    """
+    parsed_stacked = parse_bank_credit_email("Credit Alert", stacked_divs)
+    assert parsed_stacked is not None
+    assert parsed_stacked.bank_template == "abl"
+    assert parsed_stacked.amount == 500.00
+    assert parsed_stacked.sender_name == "MUHAMMAD UMAIS"
+    assert parsed_stacked.ref_id == "797759"
+
+    single_line = (
+        "Dear MUHAMMAD UMAIS, PKR 10.00 has been received in your Account No: ***0016 "
+        "on Monday , 30-Nov-2026 at 11:53 PM. Transaction details are as follow: "
+        "Transaction Description : RAAST Transfer Sender Name : Muhammad Umais "
+        "Sender Account : ***6114 Transaction Reference : 225187 "
+        "If you need any assistance, please contact Allied Bank Limited."
+    )
+    parsed_single = parse_bank_credit_email("Credit Alert", single_line)
+    assert parsed_single is not None
+    assert parsed_single.bank_template == "abl"
+    assert parsed_single.amount == 10.00
+    assert parsed_single.sender_name == "MUHAMMAD UMAIS"
+    assert parsed_single.ref_id == "225187"

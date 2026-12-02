@@ -64,6 +64,17 @@ _REF_STOPWORDS = frozenset(
         "NOTIFICATION",
         "RECEIVED",
         "CREDITED",
+        "PLEASE",
+        "CONTACT",
+        "WHATSAPP",
+        "ALLIED",
+        "BANKING",
+        "YOURS",
+        "SINCERELY",
+        "LIMITED",
+        "DESCRIPTION",
+        "SENDER",
+        "NAME",
     }
 )
 
@@ -120,8 +131,9 @@ _CURRENCY_AMOUNT_CORE = r"(?:PKR|Rs\.?)\s*(?P<amount>\d{1,3}(?:,\d{3})+|\d+)(?:\
 _SENDER_STOP_BOUNDARY = (
     r"(?="
     r"\s+(?:via|on|at|in|to|through|using|Account|A/C|Acc(?:ount)?|IBAN|Bank|"
-    r"Sender\s+Bank|TID|Trx|Txn|Transaction|Ref(?:erence)?|RRN|STAN|Raast|Channel|"
-    r"Mode|Remarks|Details|Date|Time|Amount|PKR|Rs\.?|\(|\||;|\d{2}[-/]\d{2})"
+    r"Sender\s+(?:Bank|Account|Name)|If\s+you|TID|Trx|Txn|Transaction|Ref(?:erence)?|"
+    r"RRN|STAN|Raast|Channel|Mode|Remarks|Details|Date|Time|Amount|PKR|Rs\.?|"
+    r"\(|\||;|\d{2}[-/]\d{2})"
     r"|[.,;\|\n\r]|$"
     r")"
 )
@@ -142,7 +154,7 @@ _COMMON_REF_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"\b(?:TID|Trx\.?[ \t]*ID|Txn\.?[ \t]*ID|"
         r"Transaction[ \t]*(?:ID|(?:Reference|Ref)(?:[ \t]*(?:No\.?|Number|Num|ID|Code|#))?)|"
         r"Raast[ \t]*(?:ID|Ref)|RRN|STAN|(?:Reference|Ref)(?:[ \t]*(?:No\.?|Number|Num|ID|Code|#))?)\b"
-        r"(?:[ \t]*[:#\-][ \t]*|[ \t]+)(?P<ref>[A-Za-z0-9][A-Za-z0-9\-/_]{3,39})\b",
+        r"(?:[ \t]*[:#][ \t]*(?:\n[ \t]*)?|[ \t]*\-[ \t]*|[ \t]+)(?P<ref>[A-Za-z0-9][A-Za-z0-9\-/_]{3,39})\b",
         re.IGNORECASE,
     ),
 )
@@ -150,7 +162,8 @@ _COMMON_REF_PATTERNS: tuple[re.Pattern[str], ...] = (
 _COMMON_SENDER_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         rf"\b(?:Sender[ \t]+Name|Remitter[ \t]+Name|Received[ \t]+From|"
-        rf"From[ \t]+Account[ \t]+Title|Sender[ \t]+Account[ \t]+Title)[ \t]*[:\-]?[ \t]*"
+        rf"From[ \t]+Account[ \t]+Title|Sender[ \t]+Account[ \t]+Title)"
+        rf"(?:[ \t]*:[ \t]*(?:\n[ \t]*)?|[ \t]*\-[ \t]*|[ \t]+)"
         rf"(?:M/s[ \t]+|Mr\.?[ \t]+|Mrs\.?[ \t]+|Ms\.?[ \t]+)?(?P<sender>[A-Za-z][A-Za-z .,'\-]{{1,70}}?)"
         rf"{_SENDER_STOP_BOUNDARY}",
         re.IGNORECASE,
@@ -299,7 +312,7 @@ BANK_TEMPLATES: dict[str, BankTemplateConfig] = {
         ),
         "ref_patterns": (
             re.compile(
-                r"\bTransaction[ \t]+Reference\b(?:[ \t]*[:#\-][ \t]*|[ \t]+)"
+                r"\bTransaction[ \t]+Reference\b(?:[ \t]*[:#][ \t]*(?:\n[ \t]*)?|[ \t]*\-[ \t]*|[ \t]+)"
                 r"(?P<ref>[A-Za-z0-9][A-Za-z0-9\-/_]{3,39})\b",
                 re.IGNORECASE,
             ),
@@ -307,7 +320,8 @@ BANK_TEMPLATES: dict[str, BankTemplateConfig] = {
         ),
         "sender_patterns": (
             re.compile(
-                rf"\bSender[ \t]+Name[ \t]*[:\-][ \t]*(?:M/s[ \t]+|Mr\.?[ \t]+|Mrs\.?[ \t]+|Ms\.?[ \t]+)?"
+                rf"\bSender[ \t]+Name(?:[ \t]*:[ \t]*(?:\n[ \t]*)?|[ \t]*\-[ \t]*|[ \t]+)"
+                rf"(?:M/s[ \t]+|Mr\.?[ \t]+|Mrs\.?[ \t]+|Ms\.?[ \t]+)?"
                 rf"(?P<sender>[A-Za-z][A-Za-z .,'\-]{{1,70}}?)"
                 rf"{_SENDER_STOP_BOUNDARY}",
                 re.IGNORECASE,
@@ -339,11 +353,17 @@ def extract_clean_text(raw_body: str) -> str:
         for block in soup.find_all(
             ["tr", "p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6"]
         ):
-            block.append("\n")
+            if block.name in {"p", "div"} and block.find_parent(["td", "th"]) is not None:
+                block.append(" ")
+            else:
+                block.append("\n")
         for cell in soup.find_all(["td", "th"]):
             cell.append(" ")
         text = soup.get_text()
 
+    # Strip zero-width characters and normalize Unicode spaces (e.g. &nbsp; / \xa0)
+    text = re.sub(r"[\u200b-\u200f\ufeff\xad]", "", text)
+    text = re.sub(r"[\xa0\u2000-\u200a\u202f\u205f\u3000]", " ", text)
     # Strip non-printable control characters except newline/tab
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", " ", text)
     lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()]
@@ -450,6 +470,18 @@ _NON_NAME_WORDS = frozenset(
         "NA",
         "N/A",
         "NONE",
+        "TRANSACTION",
+        "REFERENCE",
+        "DESCRIPTION",
+        "PLEASE",
+        "CONTACT",
+        "HELPLINE",
+        "WHATSAPP",
+        "BANKING",
+        "ALLIED",
+        "LIMITED",
+        "YOURS",
+        "SINCERELY",
     }
 )
 
